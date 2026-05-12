@@ -16,18 +16,18 @@ The foundation that everything else builds on.
 - [x] CLI entry point with readline REPL
 - [x] Three agent modes: plan (read-only), agent (approval-gated), yolo (auto-approve)
 
-## Phase 2: Ink TUI
+## Phase 2: Ink TUI (DONE)
 
 Replace the readline REPL with a React-based terminal UI using Ink.
 
-- [ ] Ink app shell with layout (input area, transcript, status bar)
-- [ ] Streaming token display (character-by-character)
-- [ ] Markdown rendering in terminal
-- [ ] Tool call display with collapsible output
-- [ ] Approval prompt as inline component
-- [ ] Keyboard shortcuts (Ctrl+C cancel, Esc, etc.)
-- [ ] Command palette (/slash commands)
-- [ ] Scrollable transcript with mouse support
+- [x] Ink app shell with layout (input area, transcript, status bar)
+- [x] Streaming token display (character-by-character)
+- [x] Markdown rendering in terminal
+- [x] Tool call display with collapsible output
+- [x] Approval prompt as inline component
+- [x] Keyboard shortcuts (Ctrl+C cancel, Esc, etc.)
+- [x] Command palette (/slash commands)
+- [x] Scrollable transcript with mouse support
 
 ## Phase 3: Session Persistence
 

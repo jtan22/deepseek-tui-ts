@@ -5,8 +5,9 @@ import { program } from "commander";
 import chalk from "chalk";
 import { loadConfig } from "./config/index.js";
 import { Engine, type AgentMode, type EngineCallbacks } from "./core/engine.js";
+import { startTui } from "./tui/index.js";
 
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 
 program
   .name("deepseek")
@@ -14,6 +15,7 @@ program
   .description("Terminal-native TUI and CLI for DeepSeek models")
   .option("-p, --prompt <text>", "Send a one-shot prompt (non-interactive)")
   .option("--yolo", "YOLO mode: auto-approve all tool executions")
+  .option("--no-tui", "Use basic readline REPL instead of Ink TUI")
   .option("--model <model>", "Model to use")
   .option("--endpoint <url>", "API endpoint URL (default: LM Studio localhost)")
   .option("-w, --workspace <path>", "Workspace directory")
@@ -33,8 +35,10 @@ async function main(): Promise<void> {
 
   if (opts.prompt) {
     await runOneShotPrompt(engine, opts.prompt);
-  } else {
+  } else if (opts.tui === false) {
     await runRepl(engine, mode);
+  } else {
+    startTui(engine, mode);
   }
 }
 
