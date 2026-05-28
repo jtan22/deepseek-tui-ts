@@ -11,13 +11,15 @@ import type {
   ApprovalRequest,
 } from "./types.js";
 import type { Engine, AgentMode, EngineCallbacks } from "../core/engine.js";
+import type { SessionStore } from "../session/index.js";
 
 interface AppProps {
   engine: Engine;
   mode: AgentMode;
+  sessionStore: SessionStore;
 }
 
-export function App({ engine, mode }: AppProps): React.ReactElement {
+export function App({ engine, mode, sessionStore }: AppProps): React.ReactElement {
   const { exit } = useApp();
   const [currentMode, setCurrentMode] = useState<AgentMode>(mode);
   const [isStreaming, setIsStreaming] = useState(false);
@@ -158,6 +160,107 @@ export function App({ engine, mode }: AppProps): React.ReactElement {
           return;
         }
 
+        case "/sessions": {
+          const sessions = sessionStore.listSessions({ limit: 10 });
+          if (sessions.length === 0) {
+            setTranscript((prev) => [
+              ...prev,
+              { id: uuid(), type: "system", content: "No sessions found.", timestamp: Date.now() },
+            ]);
+          } else {
+            const lines = sessions.map((s) => {
+              const date = new Date(s.updatedAt).toLocaleString();
+              const current = s.id === engine.getSessionId() ? " (current)" : "";
+              return `  ${s.id.slice(0, 8)} ${s.title} [${s.messageCount} msgs] ${date}${current}`;
+            });
+            setTranscript((prev) => [
+              ...prev,
+              { id: uuid(), type: "system", content: "Recent sessions:\n" + lines.join("\n"), timestamp: Date.now() },
+            ]);
+          }
+          return;
+        }
+
+        case "/resume": {
+          const targetId = parts[1];
+          if (!targetId) {
+            setTranscript((prev) => [
+              ...prev,
+              { id: uuid(), type: "system", content: "Usage: /resume <session-id>", timestamp: Date.now() },
+            ]);
+            return;
+          }
+          const fullId = sessionStore.listSessions().find((s) => s.id.startsWith(targetId))?.id;
+          if (!fullId) {
+            setTranscript((prev) => [
+              ...prev,
+              { id: uuid(), type: "system", content: `Session not found: ${targetId}`, timestamp: Date.now() },
+            ]);
+            return;
+          }
+          const loaded = engine.loadSession(fullId);
+          if (loaded) {
+            setTranscript((prev) => [
+              ...prev,
+              { id: uuid(), type: "system", content: `Resumed session: ${fullId.slice(0, 8)}`, timestamp: Date.now() },
+            ]);
+          } else {
+            setTranscript((prev) => [
+              ...prev,
+              { id: uuid(), type: "system", content: "Failed to load session.", timestamp: Date.now() },
+            ]);
+          }
+          return;
+        }
+
+        case "/search": {
+          const query = parts.slice(1).join(" ");
+          if (!query) {
+            setTranscript((prev) => [
+              ...prev,
+              { id: uuid(), type: "system", content: "Usage: /search <query>", timestamp: Date.now() },
+            ]);
+            return;
+          }
+          const results = sessionStore.searchSessions(query);
+          if (results.length === 0) {
+            setTranscript((prev) => [
+              ...prev,
+              { id: uuid(), type: "system", content: "No sessions match.", timestamp: Date.now() },
+            ]);
+          } else {
+            const lines = results.map((s) => {
+              const date = new Date(s.updatedAt).toLocaleString();
+              return `  ${s.id.slice(0, 8)} ${s.title} [${s.messageCount} msgs] ${date}`;
+            });
+            setTranscript((prev) => [
+              ...prev,
+              { id: uuid(), type: "system", content: `Found ${results.length} session(s):\n` + lines.join("\n"), timestamp: Date.now() },
+            ]);
+          }
+          return;
+        }
+
+        case "/title": {
+          const title = parts.slice(1).join(" ");
+          if (!title) {
+            setTranscript((prev) => [
+              ...prev,
+              { id: uuid(), type: "system", content: "Usage: /title <new title>", timestamp: Date.now() },
+            ]);
+            return;
+          }
+          const sid = engine.getSessionId();
+          if (sid) {
+            sessionStore.updateTitle(sid, title);
+            setTranscript((prev) => [
+              ...prev,
+              { id: uuid(), type: "system", content: `Session title set to: ${title}`, timestamp: Date.now() },
+            ]);
+          }
+          return;
+        }
+
         case "/clear":
           setTranscript([]);
           setToolCalls([]);
@@ -172,6 +275,10 @@ export function App({ engine, mode }: AppProps): React.ReactElement {
               content: [
                 "Commands:",
                 "  /mode <plan|agent|yolo>  - Change agent mode",
+                "  /sessions                - List recent sessions",
+                "  /resume <id>             - Resume a session",
+                "  /search <query>          - Search sessions",
+                "  /title <text>            - Set session title",
                 "  /clear                   - Clear transcript",
                 "  /exit, /quit, /q         - Exit",
                 "  /help                    - Show this help",
@@ -188,7 +295,7 @@ export function App({ engine, mode }: AppProps): React.ReactElement {
           ]);
       }
     },
-    [engine, exit]
+    [engine, exit, sessionStore]
   );
 
   return (
