@@ -5,9 +5,10 @@ import { program } from "commander";
 import chalk from "chalk";
 import { loadConfig } from "./config/index.js";
 import { Engine, type AgentMode, type EngineCallbacks } from "./core/engine.js";
+import { SessionStore } from "./session/index.js";
 import { startTui } from "./tui/index.js";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 
 program
   .name("deepseek")
@@ -19,6 +20,8 @@ program
   .option("--model <model>", "Model to use")
   .option("--endpoint <url>", "API endpoint URL (default: LM Studio localhost)")
   .option("-w, --workspace <path>", "Workspace directory")
+  .option("--resume [id]", "Resume the most recent (or specified) session")
+  .option("--continue", "Alias for --resume (resume most recent session)")
   .parse();
 
 const opts = program.opts();
@@ -31,14 +34,51 @@ async function main(): Promise<void> {
     apiEndpoint: opts.endpoint,
   });
 
-  const engine = new Engine({ config, mode });
+  const sessionStore = new SessionStore();
+
+  let sessionId: string | undefined;
+
+  if (opts.resume || opts.continue) {
+    const resumeId = typeof opts.resume === "string" ? opts.resume : undefined;
+    if (resumeId) {
+      const session = sessionStore.getSession(resumeId);
+      if (!session) {
+        console.error(chalk.red(`Session not found: ${resumeId}`));
+        process.exit(1);
+      }
+      sessionId = resumeId;
+    } else {
+      const recent = sessionStore.getMostRecent(config.workspace);
+      if (recent) {
+        sessionId = recent.id;
+        console.log(chalk.blue(`Resuming session: ${recent.title}`));
+      } else {
+        console.log(chalk.gray("No previous session found, starting new."));
+      }
+    }
+  }
+
+  if (!sessionId) {
+    const session = sessionStore.createSession({
+      mode,
+      workspace: config.workspace,
+      model: config.model,
+    });
+    sessionId = session.id;
+  }
+
+  const engine = new Engine({ config, mode, sessionStore, sessionId });
+
+  if (opts.resume || opts.continue) {
+    engine.loadSession(sessionId);
+  }
 
   if (opts.prompt) {
     await runOneShotPrompt(engine, opts.prompt);
   } else if (opts.tui === false) {
-    await runRepl(engine, mode);
+    await runRepl(engine, mode, sessionStore);
   } else {
-    startTui(engine, mode);
+    startTui(engine, mode, sessionStore);
   }
 }
 
@@ -51,7 +91,7 @@ async function runOneShotPrompt(
   console.log();
 }
 
-async function runRepl(engine: Engine, mode: AgentMode): Promise<void> {
+async function runRepl(engine: Engine, mode: AgentMode, sessionStore: SessionStore): Promise<void> {
   console.log(
     chalk.blue(`DeepSeek TUI v${VERSION}`) +
       chalk.gray(` | mode: ${mode} | /help for commands`)
@@ -74,7 +114,7 @@ async function runRepl(engine: Engine, mode: AgentMode): Promise<void> {
       }
 
       if (trimmed.startsWith("/")) {
-        const handled = handleCommand(trimmed, engine);
+        const handled = handleCommand(trimmed, engine, sessionStore);
         if (handled === "exit") {
           rl.close();
           return;
@@ -149,7 +189,7 @@ function createCallbacks(): EngineCallbacks {
   };
 }
 
-function handleCommand(input: string, engine: Engine): "exit" | "handled" {
+function handleCommand(input: string, engine: Engine, sessionStore: SessionStore): "exit" | "handled" {
   const parts = input.split(/\s+/);
   const cmd = parts[0];
 
@@ -170,9 +210,83 @@ function handleCommand(input: string, engine: Engine): "exit" | "handled" {
       return "handled";
     }
 
+    case "/sessions": {
+      const sessions = sessionStore.listSessions({ limit: 10 });
+      if (sessions.length === 0) {
+        console.log(chalk.gray("No sessions found."));
+      } else {
+        console.log(chalk.blue("\nRecent sessions:"));
+        for (const s of sessions) {
+          const date = new Date(s.updatedAt).toLocaleString();
+          const current = s.id === engine.getSessionId() ? chalk.green(" (current)") : "";
+          console.log(`  ${chalk.gray(s.id.slice(0, 8))} ${s.title} [${s.messageCount} msgs] ${chalk.gray(date)}${current}`);
+        }
+        console.log();
+      }
+      return "handled";
+    }
+
+    case "/resume": {
+      const targetId = parts[1];
+      if (!targetId) {
+        console.log(chalk.gray("Usage: /resume <session-id>"));
+        return "handled";
+      }
+      const fullId = sessionStore.listSessions().find((s) => s.id.startsWith(targetId))?.id;
+      if (!fullId) {
+        console.log(chalk.red(`Session not found: ${targetId}`));
+        return "handled";
+      }
+      const loaded = engine.loadSession(fullId);
+      if (loaded) {
+        console.log(chalk.blue(`Resumed session: ${fullId.slice(0, 8)}`));
+      } else {
+        console.log(chalk.red("Failed to load session."));
+      }
+      return "handled";
+    }
+
+    case "/search": {
+      const query = parts.slice(1).join(" ");
+      if (!query) {
+        console.log(chalk.gray("Usage: /search <query>"));
+        return "handled";
+      }
+      const results = sessionStore.searchSessions(query);
+      if (results.length === 0) {
+        console.log(chalk.gray("No sessions match."));
+      } else {
+        console.log(chalk.blue(`\nFound ${results.length} session(s):`));
+        for (const s of results) {
+          const date = new Date(s.updatedAt).toLocaleString();
+          console.log(`  ${chalk.gray(s.id.slice(0, 8))} ${s.title} [${s.messageCount} msgs] ${chalk.gray(date)}`);
+        }
+        console.log();
+      }
+      return "handled";
+    }
+
+    case "/title": {
+      const title = parts.slice(1).join(" ");
+      if (!title) {
+        console.log(chalk.gray("Usage: /title <new title>"));
+        return "handled";
+      }
+      const sid = engine.getSessionId();
+      if (sid) {
+        sessionStore.updateTitle(sid, title);
+        console.log(chalk.blue(`Session title set to: ${title}`));
+      }
+      return "handled";
+    }
+
     case "/help":
       console.log(chalk.blue("\nCommands:"));
       console.log("  /mode <plan|agent|yolo>  - Change agent mode");
+      console.log("  /sessions                - List recent sessions");
+      console.log("  /resume <id>             - Resume a session");
+      console.log("  /search <query>          - Search sessions");
+      console.log("  /title <text>            - Set session title");
       console.log("  /exit, /quit, /q         - Exit");
       console.log("  /help                    - Show this help");
       console.log();

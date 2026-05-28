@@ -29,12 +29,12 @@ Replace the readline REPL with a React-based terminal UI using Ink.
 - [x] Command palette (/slash commands)
 - [x] Scrollable transcript with mouse support
 
-## Phase 3: Session Persistence
+## Phase 3: Session Persistence (DONE)
 
-- [ ] SQLite storage (better-sqlite3 or drizzle)
-- [ ] Save/load conversation history
-- [ ] Session listing and resume (`--resume`, `--continue`)
-- [ ] Session search by title/content
+- [x] SQLite storage (better-sqlite3)
+- [x] Save/load conversation history
+- [x] Session listing and resume (`--resume`, `--continue`)
+- [x] Session search by title/content
 
 ## Phase 4: Context Management
 

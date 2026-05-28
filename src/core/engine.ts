@@ -3,6 +3,7 @@ import { DeepSeekClient, type ParsedToolCall } from "../client/index.js";
 import type { ContentBlock, Message, Usage } from "../models/index.js";
 import { ToolRegistry, createDefaultRegistry } from "../tools/registry.js";
 import type { ToolContext } from "../tools/spec.js";
+import type { SessionStore } from "../session/index.js";
 
 export type AgentMode = "plan" | "agent" | "yolo";
 
@@ -25,6 +26,8 @@ export interface EngineConfig {
   mode: AgentMode;
   systemPrompt?: string;
   maxTurns?: number;
+  sessionStore?: SessionStore;
+  sessionId?: string;
 }
 
 export class Engine {
@@ -37,6 +40,8 @@ export class Engine {
   private maxTurns: number;
   private toolContext: ToolContext;
   private cancelled = false;
+  private sessionStore?: SessionStore;
+  private sessionId?: string;
 
   constructor(engineConfig: EngineConfig) {
     this.config = engineConfig.config;
@@ -51,6 +56,8 @@ export class Engine {
       trustMode: this.mode === "yolo",
       autoApprove: this.mode === "yolo",
     };
+    this.sessionStore = engineConfig.sessionStore;
+    this.sessionId = engineConfig.sessionId;
   }
 
   async processUserMessage(
@@ -59,10 +66,12 @@ export class Engine {
   ): Promise<void> {
     this.cancelled = false;
 
-    this.messages.push({
+    const userMessage: Message = {
       role: "user",
       content: [{ type: "text", text: userInput }],
-    });
+    };
+    this.messages.push(userMessage);
+    this.persistMessage(userMessage);
 
     let turnCount = 0;
 
@@ -113,7 +122,9 @@ export class Engine {
       }
 
       if (assistantContent.length > 0) {
-        this.messages.push({ role: "assistant", content: assistantContent });
+        const assistantMessage: Message = { role: "assistant", content: assistantContent };
+        this.messages.push(assistantMessage);
+        this.persistMessage(assistantMessage);
       }
 
       if (pendingToolCalls.length === 0) {
@@ -132,7 +143,7 @@ export class Engine {
               tc.arguments
             );
             if (!approved) {
-              this.messages.push({
+              const deniedMsg: Message = {
                 role: "tool",
                 content: [
                   {
@@ -142,7 +153,9 @@ export class Engine {
                     is_error: true,
                   },
                 ],
-              });
+              };
+              this.messages.push(deniedMsg);
+              this.persistMessage(deniedMsg);
               continue;
             }
           }
@@ -156,7 +169,7 @@ export class Engine {
         );
         callbacks.onToolResult?.(tc.name, result.content, result.isError);
 
-        this.messages.push({
+        const toolMsg: Message = {
           role: "tool",
           content: [
             {
@@ -166,7 +179,9 @@ export class Engine {
               is_error: result.isError || undefined,
             },
           ],
-        });
+        };
+        this.messages.push(toolMsg);
+        this.persistMessage(toolMsg);
       }
     }
 
@@ -194,6 +209,34 @@ export class Engine {
       content: [{ type: "text", text: this.systemPrompt }],
     };
     return [systemMessage, ...this.messages];
+  }
+
+  loadSession(sessionId: string): boolean {
+    if (!this.sessionStore) return false;
+
+    const session = this.sessionStore.getSession(sessionId);
+    if (!session) return false;
+
+    this.messages = session.messages;
+    this.sessionId = session.id;
+    this.mode = session.mode;
+    this.toolContext.autoApprove = session.mode === "yolo";
+    this.toolContext.trustMode = session.mode === "yolo";
+    return true;
+  }
+
+  getSessionId(): string | undefined {
+    return this.sessionId;
+  }
+
+  setSessionId(id: string): void {
+    this.sessionId = id;
+  }
+
+  private persistMessage(message: Message): void {
+    if (this.sessionStore && this.sessionId) {
+      this.sessionStore.saveMessage(this.sessionId, message);
+    }
   }
 
   private buildDefaultSystemPrompt(): string {
